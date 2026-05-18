@@ -304,41 +304,45 @@ async def upload_image(
 
 @app.post("/upload-only")
 async def upload_only(
-    file: UploadFile = File(...)
+    file: UploadFile = File(...),
+    china_code: str = Form("NOCHINA"),
+    color_code: str = Form("NOCOLOR"),
 ):
-    try:
-        # 날짜 폴더 생성
-        today = datetime.now().strftime("%y%m%d")
+    if not file:
+        raise HTTPException(status_code=400, detail="이미지 파일이 필요합니다.")
 
-        upload_dir = Path(f"uploads/{today}")
-        upload_dir.mkdir(parents=True, exist_ok=True)
+    ext = get_extension(file.filename, file.content_type)
 
-        # 파일명 생성
-        ext = os.path.splitext(file.filename)[1]
-        filename = f"{uuid.uuid4().hex}{ext}"
-
-        file_path = upload_dir / filename
-
-        # 파일 저장
-        contents = await file.read()
-
-        with open(file_path, "wb") as f:
-            f.write(contents)
-
-        # URL 생성
-        image_url = (
-            f"https://sample-upload-api.onrender.com/"
-            f"uploads/{today}/{filename}"
-        )
-
-        return {
-            "success": True,
-            "image_url": image_url,
-            "url": image_url,
-        }
-
-    except Exception as e:
+    if ext not in {"jpg", "png", "webp"}:
         raise HTTPException(
-            status_code=500,
-            detail=str(e)
+            status_code=400,
+            detail="지원하지 않는 이미지 형식입니다. jpg, png, webp만 허용합니다.",
         )
+
+    try:
+        file_bytes = await file.read()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"파일 읽기 실패: {str(e)}")
+
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="업로드된 파일이 비어 있습니다.")
+
+    date_folder = datetime.now().strftime("%y%m%d")
+    filename = build_filename(china_code, color_code, ext)
+    remote_path = join_posix_path(FTP_BASE_DIR, FTP_SAMPLE_DIR, date_folder, filename)
+    image_url = f"{BASE_URL}/{FTP_SAMPLE_DIR}/{date_folder}/{filename}"
+
+    try:
+        upload_to_ftp(file_bytes, remote_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"FTP 업로드 실패: {str(e)}")
+
+    return JSONResponse({
+        "success": True,
+        "message": "이미지 업로드 완료",
+        "image_url": image_url,
+        "url": image_url,
+        "image_filename": filename,
+        "image_date_folder": date_folder,
+        "remote_path": remote_path,
+    })
