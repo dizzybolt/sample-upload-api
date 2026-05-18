@@ -12,6 +12,13 @@ from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 from supabase import create_client, Client
 
+import uuid
+import os
+
+from pathlib import Path
+
+from fastapi import UploadFile, File, HTTPException
+
 # --------------------------------------------------
 # 환경변수 로드
 # --------------------------------------------------
@@ -294,3 +301,44 @@ async def upload_image(
         "remote_path": remote_path,
         "db_result": db_result.data
     })
+
+@app.post("/upload-only")
+async def upload_only(
+    file: UploadFile = File(...)
+):
+    try:
+        # 날짜 폴더 생성
+        today = datetime.now().strftime("%y%m%d")
+
+        upload_dir = Path(f"uploads/{today}")
+        upload_dir.mkdir(parents=True, exist_ok=True)
+
+        # 파일명 생성
+        ext = os.path.splitext(file.filename)[1]
+        filename = f"{uuid.uuid4().hex}{ext}"
+
+        file_path = upload_dir / filename
+
+        # 파일 저장
+        contents = await file.read()
+
+        with open(file_path, "wb") as f:
+            f.write(contents)
+
+        # URL 생성
+        image_url = (
+            f"https://sample-upload-api.onrender.com/"
+            f"uploads/{today}/{filename}"
+        )
+
+        return {
+            "success": True,
+            "image_url": image_url,
+            "url": image_url,
+        }
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )
