@@ -229,7 +229,7 @@ async def upload_image(
     qty: int = Form(...),
     checked_at: str = Form(""),
     note: str = Form(""),
-    status: str = Form("확인"),
+    status: str = Form("샘플입고"),
 ):
     if not file:
         raise HTTPException(status_code=400, detail="이미지 파일이 필요합니다.")
@@ -243,7 +243,7 @@ async def upload_image(
     if qty <= 0:
         raise HTTPException(status_code=400, detail="qty는 1 이상이어야 합니다.")
 
-    allowed_status = {"확인", "진행", "미진행", "발주"}
+    allowed_status = {"샘플입고", "진행", "보류", "미진행", "등록대기"}
     if status not in allowed_status:
         raise HTTPException(status_code=400, detail="status 값이 올바르지 않습니다.")
 
