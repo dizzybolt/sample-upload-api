@@ -128,7 +128,7 @@ def build_filename(china_code: str, color_code: str, ext: str) -> str:
     safe_china = sanitize_text(china_code, "NOCHINA")
     safe_color = sanitize_text(color_code, "NOCOLOR")
     now_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return f"{safe_china}_{safe_color}_{now_str}.{ext}"
+    return f"{safe_china}_{safe_color}_{now_str}_{uuid.uuid4().hex}.{ext}"
 
 
 def join_posix_path(*parts: str) -> str:
@@ -265,6 +265,7 @@ async def upload_image(
 
     validate_image_bytes(file_bytes, ext)
 
+    checked_at_value = parse_checked_at(checked_at)
     date_folder = datetime.now().strftime("%y%m%d")
     filename = build_filename(china_code, color_code, ext)
 
@@ -275,8 +276,6 @@ async def upload_image(
         upload_to_ftp(file_bytes, remote_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail="FTP 업로드 실패") from None
-
-    checked_at_value = parse_checked_at(checked_at)
 
     insert_data = {
         "china_code": china_code.strip(),
