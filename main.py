@@ -6,7 +6,8 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Optional
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends
+from access import require_registered_user, validate_image_bytes, MAX_IMAGE_BYTES
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
@@ -35,12 +36,18 @@ ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "*").strip()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
 
 if not FTP_HOST or not FTP_USER or not FTP_PASSWORD or not BASE_URL:
     raise RuntimeError("필수 FTP 환경변수가 비어 있습니다.")
 
-if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
-    raise RuntimeError("SUPABASE_URL 또는 SUPABASE_SERVICE_ROLE_KEY 가 비어 있습니다.")
+if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY or not SUPABASE_ANON_KEY:
+    raise RuntimeError("필수 Supabase 환경변수가 비어 있습니다.")
+
+if SUPABASE_ANON_KEY == SUPABASE_SERVICE_ROLE_KEY:
+    raise RuntimeError("공개 API 키와 서비스 역할 키를 분리해야 합니다.")
+
+require_upload_access = require_registered_user(SUPABASE_URL, SUPABASE_ANON_KEY)
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
@@ -57,7 +64,7 @@ origins = ["*"] if ALLOWED_ORIGINS == "*" else [x.strip() for x in ALLOWED_ORIGI
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -121,7 +128,7 @@ def build_filename(china_code: str, color_code: str, ext: str) -> str:
     safe_china = sanitize_text(china_code, "NOCHINA")
     safe_color = sanitize_text(color_code, "NOCOLOR")
     now_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return f"{safe_china}_{safe_color}_{now_str}.{ext}"
+    return f"{safe_china}_{safe_color}_{now_str}_{uuid.uuid4().hex}.{ext}"
 
 
 def join_posix_path(*parts: str) -> str:
@@ -219,7 +226,7 @@ def health():
     return {"success": True, "status": "ok"}
 
 
-@app.post("/upload-image")
+@app.post("/upload-image", dependencies=[Depends(require_upload_access)])
 async def upload_image(
     file: UploadFile = File(...),
     china_code: str = Form(...),
@@ -252,13 +259,13 @@ async def upload_image(
         raise HTTPException(status_code=400, detail="지원하지 않는 이미지 형식입니다. jpg, png, webp만 허용합니다.")
 
     try:
-        file_bytes = await file.read()
+        file_bytes = await file.read(MAX_IMAGE_BYTES + 1)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"파일 읽기 실패: {str(e)}")
+        raise HTTPException(status_code=500, detail="파일 읽기 실패") from None
 
-    if not file_bytes:
-        raise HTTPException(status_code=400, detail="업로드된 파일이 비어 있습니다.")
+    validate_image_bytes(file_bytes, ext)
 
+    checked_at_value = parse_checked_at(checked_at)
     date_folder = datetime.now().strftime("%y%m%d")
     filename = build_filename(china_code, color_code, ext)
 
@@ -268,9 +275,7 @@ async def upload_image(
     try:
         upload_to_ftp(file_bytes, remote_path)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"FTP 업로드 실패: {str(e)}")
-
-    checked_at_value = parse_checked_at(checked_at)
+        raise HTTPException(status_code=500, detail="FTP 업로드 실패") from None
 
     insert_data = {
         "china_code": china_code.strip(),
@@ -290,7 +295,7 @@ async def upload_image(
     try:
         db_result = insert_sample_entry(insert_data)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Supabase 저장 실패: {str(e)}")
+        raise HTTPException(status_code=500, detail="Supabase 저장 실패") from None
 
     return JSONResponse({
         "success": True,
@@ -302,7 +307,7 @@ async def upload_image(
         "db_result": db_result.data
     })
 
-@app.post("/upload-only")
+@app.post("/upload-only", dependencies=[Depends(require_upload_access)])
 async def upload_only(
     file: UploadFile = File(...),
     china_code: str = Form("NOCHINA"),
@@ -320,12 +325,11 @@ async def upload_only(
         )
 
     try:
-        file_bytes = await file.read()
+        file_bytes = await file.read(MAX_IMAGE_BYTES + 1)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"파일 읽기 실패: {str(e)}")
+        raise HTTPException(status_code=500, detail="파일 읽기 실패") from None
 
-    if not file_bytes:
-        raise HTTPException(status_code=400, detail="업로드된 파일이 비어 있습니다.")
+    validate_image_bytes(file_bytes, ext)
 
     date_folder = datetime.now().strftime("%y%m%d")
     filename = build_filename(china_code, color_code, ext)
@@ -335,7 +339,7 @@ async def upload_only(
     try:
         upload_to_ftp(file_bytes, remote_path)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"FTP 업로드 실패: {str(e)}")
+        raise HTTPException(status_code=500, detail="FTP 업로드 실패") from None
 
     return JSONResponse({
         "success": True,
